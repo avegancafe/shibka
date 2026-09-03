@@ -1,55 +1,44 @@
-// db.js — a single shared node-postgres connection pool.
+// db.js — a request-scoped Postgres client, reached through Hyperdrive.
 //
-// DATABASE_URL points at Neon (use the *pooled* `-pooler` endpoint). TLS is
-// configured via the `ssl` option below, NOT via the URL's `sslmode` (which
-// node-postgres now warns is being reinterpreted as verify-full). We strip those
-// libpq params from the URL so the driver doesn't emit that deprecation warning.
+// On Workers there is no long-lived process to hold a pool: the Hyperdrive
+// connection string only exists on the `env` argument handed to `fetch`, so it
+// isn't reachable at module scope and a module-level singleton pool is not an
+// option. Each request gets its own client instead; Hyperdrive does the pooling
+// on Cloudflare's side, in front of Neon.
 //
-//   PGSSL unset      -> TLS with full certificate verification (correct for Neon;
-//                       Neon serves a publicly-trusted cert). Most secure.
-//   PGSSL=no-verify  -> TLS but don't verify the cert (self-signed servers).
-//   PGSSL=disable    -> no TLS at all (local non-TLS Postgres / dev container).
-"use strict";
+// Hyperdrive also hands over a clean, local connection string and terminates TLS
+// to Neon itself, which is why the old sslmode/channel_binding stripping and the
+// PGSSL branching are gone — there is nothing left for them to do.
+//
+// The client connects lazily, so a request that never touches the database
+// (a cached asset miss, a bad method) pays nothing for it.
 
-const { Pool } = require("pg");
+import { Client } from "pg";
 
-const raw = process.env.DATABASE_URL;
-if (!raw) {
-  console.error("FATAL: DATABASE_URL is not set. See server/.env.example.");
-  process.exit(1);
+export function createDb(env) {
+  let client = null;
+
+  return {
+    async query(text, params) {
+      if (client === null) {
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+      }
+      return client.query(text, params);
+    },
+
+    // Called via waitUntil once the response is on its way, so closing the
+    // socket never delays the reply.
+    async close() {
+      if (client !== null) {
+        const c = client;
+        client = null;
+        try {
+          await c.end();
+        } catch {
+          /* the request already succeeded; a failed teardown is not the caller's problem */
+        }
+      }
+    },
+  };
 }
-
-let ssl;
-if (process.env.PGSSL === "disable") ssl = false;
-else if (process.env.PGSSL === "no-verify") ssl = { rejectUnauthorized: false };
-else ssl = { rejectUnauthorized: true };
-
-// Drop libpq SSL params so node-postgres' connection-string parser doesn't warn;
-// TLS is fully governed by `ssl` above. (Falls back to the raw string if the URL
-// can't be parsed, e.g. a non-URL DSN.)
-let connectionString = raw;
-try {
-  const u = new URL(raw);
-  u.searchParams.delete("sslmode");
-  u.searchParams.delete("channel_binding");
-  connectionString = u.toString();
-} catch (_) {
-  /* leave as-is */
-}
-
-const pool = new Pool({
-  connectionString,
-  ssl,
-  max: Number(process.env.PG_POOL_MAX || 5),
-  // Neon can idle a connection away; keep the pool from holding dead sockets.
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-});
-
-// A pool error on an *idle* client would otherwise crash the process.
-pool.on("error", (err) => console.error("Unexpected idle Postgres client error:", err.message));
-
-module.exports = {
-  pool,
-  query: (text, params) => pool.query(text, params),
-};

@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shibka",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-08-31",
+  // node:crypto (scrypt, timingSafeEqual, HMAC) and the `pg` driver both need this.
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The game shell lives in public/ and NOTHING else does. Pointing the assets
+  // directory at the repo root instead would publish whatever happens to sit
+  // there — .git and node_modules included — so the allowlist-by-layout is
+  // deliberate: a new top-level file is private unless someone puts it in public/.
+  // Relative paths inside index.html were unaffected by the move.
+  //
+  // Assets are matched BEFORE the Worker runs, so a request for /css/style.css
+  // never costs an invocation. Only /api/* and /healthz — which match no asset —
+  // fall through to the Hono app below.
+  //
+  // single-page-application: any unmatched path returns index.html, mirroring the
+  // Express `app.get("*")` fallback. Static response headers live in `_headers`
+  // (a Worker cannot add headers to an asset response).
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
+  "observability": { "enabled": true }
+
+  // Bindings added by ws-502.1 / ws-502.5 once the account is on Workers Paid:
+  //   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<from wrangler hyperdrive create>" }]
+  //   "ratelimits": [...]
+  // Secret (never in this file):  wrangler secret put SESSION_SECRET
+}
