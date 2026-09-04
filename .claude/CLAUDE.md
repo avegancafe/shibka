@@ -1,5 +1,14 @@
 # Shibka — maintenance guide
 
+> **STATUS (2026-09-03):** The API is now a **Hono Cloudflare Worker**
+> (`server/worker.js`), reaching Postgres through **Hyperdrive** — not the
+> Express app, EC2 box, Caddy, or Docker deploy described below. `server.js`
+> (Express) has been deleted, and nothing currently deploys from `main`. The
+> **Deploy**, **Stack**, and **Local development** sections below are stale;
+> disregard them. See `docs/superpowers/handoff-2026-09-03-cf-workers-migration.md`
+> for the full picture. (Full cleanup of this file is tracked separately,
+> post-cutover — this banner is a stopgap, not a rewrite.)
+
 Shibka is a **Suika / Watermelon merge game reskinned with dog breeds**. Drop
 pups into the bin; two of the same breed merge into the next breed up. The goal
 (the "watermelon") is the **Shiba Inu**.

@@ -1,7 +1,11 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "shibka",
-	"main": "server/worker.js",
+	// Points at rate-limit.js, not worker.js: that file imports worker.js's
+	// `app` and re-exports it alongside the RateLimiter Durable Object class
+	// below, which is what lets workerd find both. See rate-limit.js's header
+	// for why the import runs in that direction and not the reverse.
+	"main": "server/rate-limit.js",
 	"compatibility_date": "2026-08-31",
 	// node:crypto (scrypt, timingSafeEqual, HMAC) and the `pg` driver both need this.
 	"compatibility_flags": [
@@ -55,7 +59,28 @@
 			"id": "8578d4b6984b44a1895ba21cdb4665e4",
 			"localConnectionString": "postgres://shibka:shibka@localhost:5432/shibka"
 		}
+	],
+	// ws-502.5: per-IP throttling for /api/signup and /api/login, as a Durable
+	// Object (server/rate-limit.js) — NOT Cloudflare's Rate Limiting binding.
+	// The binding was considered and ruled out on three independent grounds:
+	//   1. `simple.period` must be exactly 10 or 60 seconds. The requirement is
+	//      15-minute windows; no limit/period pair reproduces "10 per 15min"
+	//      (e.g. 2/60s still allows 30 in 15 minutes).
+	//   2. `limit()` returns only `{ success: boolean }` — no reset timestamp,
+	//      so a correct `Retry-After` value is not derivable, and a correct
+	//      Retry-After is a named acceptance criterion here.
+	//   3. The binding's limit is scoped to a single Cloudflare location, not
+	//      globally consistent — disqualifying on its own for auth throttling.
+	// The DO's alarm (see rate-limit.js) is load-bearing, not gold-plating: DO
+	// storage has no TTL, so without it every distinct IP that ever hits the
+	// limiter leaves a record forever.
+	"durable_objects": {
+		"bindings": [
+			{ "name": "RATE_LIMITER", "class_name": "RateLimiter" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }
 	]
-	// Still to come: the Rate Limiting binding (ws-502.5).
 	// Secret, never in this file:  wrangler secret put SESSION_SECRET
 }

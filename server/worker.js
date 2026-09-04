@@ -15,6 +15,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 import { createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { createDb } from "./db.js";
+import { bucketKey } from "./rate-limit-window.js";
 
 const COOKIE = "shibka_session";
 const SESSION_TTL_S = 60 * 60 * 24 * 30; // 30 days
@@ -196,12 +197,35 @@ const requireAuth = async (c, next) => {
 // ---- API ------------------------------------------------------------------
 const api = new Hono();
 
-// ws-502.5 replaces the old per-IP in-memory limiter (a process-local Map, which
-// cannot work across ephemeral isolates) with a Rate Limiting binding. Until
-// that lands, signup and login are UNTHROTTLED — which is why ws-502.6 (the DNS
-// cutover) is blocked on ws-502.5. Do not deploy this to a live domain first.
+// ws-502.5: per-IP throttling for signup/login via a Durable Object, not the
+// Rate Limiting binding (see wrangler.jsonc for why the binding can't do this
+// job). One DO instance per (route, ip) pair, so signup and login count
+// independently — see bucketKey's comment for why that separation matters.
+const RATE_LIMITS = {
+  signup: { limit: 10, windowMs: 15 * 60 * 1000 },
+  login: { limit: 20, windowMs: 15 * 60 * 1000 },
+};
 
-api.post("/signup", async (c) => {
+// Runs before body validation (and before the route handler reads the body at
+// all), matching the old Express behaviour of refusing abuse as early as
+// possible. IP comes from CF-Connecting-IP, which the edge sets and a client
+// cannot spoof through it; a missing header (should not happen in production)
+// falls back to a single shared "unknown" bucket, i.e. fails closed rather than
+// open.
+function rateLimiter(route) {
+  const { limit, windowMs } = RATE_LIMITS[route];
+  return async (c, next) => {
+    const ip = c.req.header("CF-Connecting-IP");
+    const stub = c.env.RATE_LIMITER.getByName(bucketKey(route, ip));
+    const { ok, retryAfter } = await stub.check(limit, windowMs);
+    if (!ok) {
+      return c.json({ error: "Too many requests." }, 429, { "Retry-After": String(retryAfter) });
+    }
+    await next();
+  };
+}
+
+api.post("/signup", rateLimiter("signup"), async (c) => {
   const body = await readJson(c);
   if (!body) return c.json({ error: "Invalid request body." }, 400);
 
@@ -228,7 +252,7 @@ api.post("/signup", async (c) => {
   }
 });
 
-api.post("/login", async (c) => {
+api.post("/login", rateLimiter("login"), async (c) => {
   const body = await readJson(c);
   if (!body) return c.json({ error: "Invalid request body." }, 400);
 
@@ -392,6 +416,12 @@ app.onError((err, c) => {
 });
 
 export default app;
+
+// This module stays free of any `cloudflare:workers` import (see
+// rate-limit.js for why) so it — and this test file's import of it — keeps
+// running under plain Node. rate-limit.js is the actual wrangler entry point:
+// it imports `app` from here and re-exports it alongside the Durable Object
+// class the runtime needs to find.
 
 // Named exports exist for the test in server/worker.test.js. The session and
 // password primitives are the security core of this file, so they get a real
