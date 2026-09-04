@@ -78,11 +78,27 @@ cross-site cookie problems for no benefit.
 
 ## 4. Databases — unchanged
 
-Neither Neon project is touched. Both keep their connection strings, their
-schemas, and their data. Reached from Workers via **Hyperdrive**, which Cloudflare
-recommends pairing with native drivers (`pg` / `postgres.js`) rather than the Neon
-serverless driver, since Hyperdrive already supplies pooling and query routing.
-Hyperdrive is included on both the Free and Paid plans at no extra cost.
+Neither Neon project is touched. Both keep their schemas and their data. Reached
+from Workers via **Hyperdrive**, which Cloudflare recommends pairing with native
+drivers (`pg` / `postgres.js`) rather than the Neon serverless driver, since
+Hyperdrive already supplies pooling and query routing. Hyperdrive is included on
+both the Free and Paid plans at no extra cost.
+
+**Hyperdrive query caching must be disabled.** It is on by default and caches
+SQL responses. Both apps read their own writes immediately — shibka does
+`POST /api/score` then `GET /api/me`; schedule closes a poll then renders the
+winner — so a cached read shows the user stale state. This was observed live on
+shibka: after a profile rename and a score submit, `/api/me` kept returning the
+old row while the leaderboard (a differently-worded query) showed the new one.
+Disable per config with `wrangler hyperdrive update <id> --caching-disabled`.
+The setting lives on Cloudflare, not in the repo, so it must be re-applied to any
+config that is recreated — including schedule's.
+
+**Hyperdrive takes Neon's DIRECT connection string, not the pooled one.**
+Cloudflare's Neon guide is explicit — "uncheck the connection pooling checkbox".
+Hyperdrive *is* the pooler; pointing it at Neon's PgBouncer endpoint stacks two
+poolers and buys nothing. (The pooled endpoint is still the right choice for
+`migrate.js`, which talks to Neon directly from CI rather than through a Worker.)
 
 Consequences worth stating plainly:
 

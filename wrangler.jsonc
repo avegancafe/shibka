@@ -1,34 +1,61 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "shibka",
-  "main": "server/worker.js",
-  "compatibility_date": "2026-08-31",
-  // node:crypto (scrypt, timingSafeEqual, HMAC) and the `pg` driver both need this.
-  "compatibility_flags": ["nodejs_compat"],
-
-  // The game shell lives in public/ and NOTHING else does. Pointing the assets
-  // directory at the repo root instead would publish whatever happens to sit
-  // there — .git and node_modules included — so the allowlist-by-layout is
-  // deliberate: a new top-level file is private unless someone puts it in public/.
-  // Relative paths inside index.html were unaffected by the move.
-  //
-  // Assets are matched BEFORE the Worker runs, so a request for /css/style.css
-  // never costs an invocation. Only /api/* and /healthz — which match no asset —
-  // fall through to the Hono app below.
-  //
-  // single-page-application: any unmatched path returns index.html, mirroring the
-  // Express `app.get("*")` fallback. Static response headers live in `_headers`
-  // (a Worker cannot add headers to an asset response).
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
-  },
-
-  "observability": { "enabled": true }
-
-  // Bindings added by ws-502.1 / ws-502.5 once the account is on Workers Paid:
-  //   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<from wrangler hyperdrive create>" }]
-  //   "ratelimits": [...]
-  // Secret (never in this file):  wrangler secret put SESSION_SECRET
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "shibka",
+	"main": "server/worker.js",
+	"compatibility_date": "2026-08-31",
+	// node:crypto (scrypt, timingSafeEqual, HMAC) and the `pg` driver both need this.
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	// The game shell lives in public/ and NOTHING else does. Pointing the assets
+	// directory at the repo root instead would publish whatever happens to sit
+	// there — .git and node_modules included — so the allowlist-by-layout is
+	// deliberate: a new top-level file is private unless someone puts it in public/.
+	// Relative paths inside index.html were unaffected by the move.
+	//
+	// Assets are matched BEFORE the Worker runs, so a request for /css/style.css
+	// never costs an invocation. Only /api/* and /healthz — which match no asset —
+	// fall through to the Hono app below.
+	//
+	// single-page-application: any unmatched path returns index.html, mirroring the
+	// Express `app.get("*")` fallback. Static response headers live in `_headers`
+	// (a Worker cannot add headers to an asset response).
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application"
+	},
+	"observability": {
+		"enabled": true
+	},
+	// Postgres, reached through Hyperdrive. This entry was written by
+	// `wrangler hyperdrive create` (which also reformatted this file).
+	//
+	// The config it points at was built from Neon's DIRECT connection string, not
+	// the pooled one: Hyperdrive IS the pooler, so aiming it at Neon's PgBouncer
+	// endpoint would stack two poolers. The connection string lives only in the
+	// Hyperdrive config on Cloudflare — never here, never in the Worker.
+	//
+	// localConnectionString is used ONLY by plain `wrangler dev`; it points at the
+	// docker-compose Postgres. `wrangler dev --remote` ignores it and uses the real
+	// Hyperdrive config instead.
+	//
+	// !! QUERY CACHING MUST STAY DISABLED ON THIS CONFIG !!
+	// Hyperdrive caches SQL responses by default, and this app reads its own
+	// writes immediately: POST /api/score then GET /api/me, PATCH /api/profile
+	// then a widget refresh. With caching on, /api/me served a stale user row for
+	// up to a minute -- a player submitted a score and watched their best stay
+	// unchanged. It was disabled with:
+	//     wrangler hyperdrive update <id> --caching-disabled
+	// That setting lives on Cloudflare, NOT in this file, so recreating the config
+	// silently reintroduces the bug. Verify with `wrangler hyperdrive list`.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "8578d4b6984b44a1895ba21cdb4665e4",
+			"localConnectionString": "postgres://shibka:shibka@localhost:5432/shibka"
+		}
+	]
+	// Still to come: the Rate Limiting binding (ws-502.5).
+	// Secret, never in this file:  wrangler secret put SESSION_SECRET
 }

@@ -52,10 +52,20 @@ async function verifyPassword(pw, stored) {
 
 // Constant-time login: when the username doesn't exist we still run a full
 // scrypt verification so response timing can't reveal whether a username is
-// registered. A random string of the right SHAPE is enough — scrypt's cost
-// depends on the key length, not on the bytes — so unlike the Express version
-// this needs no real hash computed at startup (Workers has no startup hook).
-const DUMMY_HASH = `scrypt$${randomBytes(16).toString("hex")}$${randomBytes(64).toString("hex")}`;
+// registered.
+//
+// This is a FIXED literal, not a random value, for two reasons. Workers forbids
+// generating random values in global scope (it would throw "Disallowed operation
+// called within global scope" at startup), and randomness buys nothing here: the
+// only job of this string is to parse as scrypt$salt$key and force a 64-byte
+// scrypt, so the failed-login path costs the same CPU as the successful one.
+// The bytes are never secret and never compared against anything secret --
+// verifyPassword against this always returns false, and the login handler
+// additionally requires Boolean(user).
+const DUMMY_HASH =
+  "scrypt$00112233445566778899aabbccddeeff$" +
+  "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0" +
+  "1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00f";
 
 // ---- session token (HMAC-signed cookie) -----------------------------------
 function signToken(secret, payload) {
