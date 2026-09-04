@@ -1,6 +1,6 @@
 ---
 name: shibka-beads
-description: Use whenever working with beads / bd in the Shibka repo — any mention of "bd", "beads", "what's next", adding a task/epic, or issue tracking here. Explains this repo's beads setup (embedded Dolt in the main checkout), the shibka- ticket ID structure (epics + .N children), how to run bd from a git worktree, and what to check to confirm the workspace is wired up. Complements the global Beads Issue Tracking skill with repo-specific facts.
+description: Use whenever working with beads / bd in the Shibka repo — any mention of "bd", "beads", "what's next", adding a task/epic, or issue tracking here. Explains that Shibka's issues live in the WORKSPACE-level tracker at ~/workspace/.beads (not in this repo), how to point bd at it, and the shibka- ticket ID structure (epics + .N children). Complements the global Beads Issue Tracking skill with repo-specific facts.
 ---
 
 # Beads in the Shibka repo
@@ -10,28 +10,42 @@ This repo tracks all non-trivial work in **beads** (`bd`). Follow the global
 create/claim/close, the push-to-remote completion flow); the facts below are the
 **Shibka-specific** bits that workflow doesn't know.
 
-## First: confirm beads is wired up here
+## First: the tracker is NOT in this repo
 
-Run these (read-only) before relying on the tracker:
+Shibka's issues live in the **workspace-level** tracker at `~/workspace/.beads`.
+There is no `shibka/.beads/` any more — all 63 issues were merged upward (IDs
+intact) so cross-repo work like the Cloudflare Workers migration, which spans
+`shibka`, `schedule` and `avegancafe_lb`, sits in one dependency graph.
+
+That tracker holds two ID prefixes:
+
+- **`shibka-`** — this repo's own work (epics like `shibka-bjr` with `.N` children)
+- **`ws-`** — cross-repo work
+
+**`bd` does not walk up past the git root**, so a bare `bd list` in this repo
+fails with *"no beads database found"*. `.claude/settings.json` sets `BEADS_DIR`
+for Claude sessions. In a plain shell:
 
 ```bash
-bd version                      # CLI present (a Homebrew build is fine)
-bd stats                        # totals — proves the DB resolves and has issues
-bd config get export.auto       # expect: true   (auto-export to issues.jsonl)
-bd config get export.interval   # e.g. 5s
-ls .beads                       # embeddeddolt/  issues.jsonl  config.yaml  ...
+bd -C ~/workspace list          # or: export BEADS_DIR=~/workspace/.beads
 ```
 
-If `.beads/` is **missing**, beads isn't initialized in this checkout — initialize
-it from the **main checkout** (`bd init --prefix shibka`), not from a worktree
-(see below).
+Confirm it resolves (read-only):
+
+```bash
+bd -C ~/workspace stats                    # expect 80+ issues, both prefixes
+bd -C ~/workspace config get export.auto   # expect: true
+```
+
+`~/workspace` is deliberately **not** a git repo, so this tracker is not
+version-controlled and lives only on this machine.
 
 ## Storage & the `shibka-` ID structure
 
-- The backend is **embedded Dolt**; the entire workspace lives in **`.beads/` at the
-  repo root of the *main* checkout**. `.beads/` is **untracked** (git-ignored via its
-  own `.beads/.gitignore`). The only human/`bv`-readable artifact is
-  `.beads/issues.jsonl`, refreshed automatically (`export.auto=true`, ~5s).
+- The backend is **embedded Dolt**, and the workspace lives at
+  **`~/workspace/.beads`** — outside this repo. The only human/`bv`-readable
+  artifact is `~/workspace/.beads/issues.jsonl`, refreshed automatically
+  (`export.auto=true`, ~5s). Nothing beads-related is committed to this repo.
 - **Issue IDs are prefixed `shibka-`.** A new epic or standalone issue gets a random
   base id, e.g. `shibka-3zu`. **Child tasks created with `--parent <epic>` are
   numbered beneath it**: `shibka-3zu.1`, `shibka-3zu.2`, … — so a `.N` suffix always
@@ -49,46 +63,25 @@ it from the **main checkout** (`bd init --prefix shibka`), not from a worktree
 - Keep it lint-clean: every **task** needs `--acceptance`; every **epic** needs a
   `## Success Criteria` section. Verify with `bd lint -s all`.
 
-## Using beads from a git worktree (important)
+## Using beads from a git worktree
 
-Claude Code creates worktrees **under `.claude/worktrees/<name>/`** — i.e. *nested
-inside the main checkout*. Two consequences:
-
-1. The `.beads/` DB exists **only in the main checkout**. It's untracked, so a fresh
-   worktree branch does **not** carry its own copy, and
-   `git rev-parse --show-toplevel` from the worktree returns the *worktree* path.
-2. **Plain `bd …` still works from inside the worktree** anyway, because the worktree
-   path is nested under the repo root, so `bd` walks up and resolves the one shared
-   workspace. (Verified: `bd ready` run from `.claude/worktrees/<name>/` lists the
-   same issues as from the main checkout.)
+Claude Code creates worktrees **under `.claude/worktrees/<name>/`**. Since the
+tracker now lives at `~/workspace/.beads` — outside this repo entirely — the old
+worktree subtleties no longer apply: no location inside `shibka` resolves it,
+worktree or not.
 
 Practical rules:
 
-- **Normally just run `bd …`** from wherever you are — including a worktree. It
-  targets the single shared workspace in the main checkout.
-- If you ever run `bd` from a worktree that is **not** nested under the main checkout
-  (unusual with this harness), target it explicitly with `-C` (like `git -C`):
+- **Set `BEADS_DIR` or use `-C`** from anywhere in this repo, including worktrees:
 
   ```bash
-  bd -C /Users/kyle/workspace/shibka ready
+  bd -C ~/workspace ready         # or: export BEADS_DIR=~/workspace/.beads
   ```
 
-- **Never `bd init` inside a worktree** — it would create a second, empty workspace
-  and split the issue history.
-- Beads state belongs to the **main checkout**, not your feature branch: don't commit
-  `.beads/` churn onto a worktree branch. Let auto-export run, and before declaring
-  work done force a fresh export so `bv` isn't stale:
+  `.claude/settings.json` already sets `BEADS_DIR` for Claude sessions, so plain
+  `bd …` works there.
 
-  ```bash
-  bd export -o .beads/issues.jsonl
-  ```
-
-## Day-to-day quick reference
-
-```bash
-bd ready --pretty                 # what's next (unblocked)
-bd update <id> -s in_progress     # claim when you start
-bd close <id> --reason "…"        # close when done (multiple ids ok)
-bd dep add <issue> <depends-on>   # sequence work (issue waits on depends-on)
-bd lint -s all                    # convention check before finishing
-```
+- **Never `bd init` inside this repo or a worktree.** It would create a second,
+  empty tracker and split the issue history back apart — exactly what merging
+  upward was meant to fix. If `bd` says *"no beads database found"*, the fix is
+  to point it at `~/workspace/.beads`, never to initialize a new one.

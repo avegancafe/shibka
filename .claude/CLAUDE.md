@@ -20,13 +20,25 @@ pups into the bin; two of the same breed merge into the next breed up. The goal
 
 ## Issue tracking (beads)
 
-Work here is tracked in **beads** (`bd`); issue IDs are prefixed `shibka-` (epics
-like `shibka-3zu` with `.N` children). The embedded-Dolt workspace lives in `.beads/`
-in the **main checkout** (untracked). Running `bd` from a Claude Code worktree
-(`.claude/worktrees/<name>/`) just works — the path is nested under the repo root, so
-`bd` resolves the same workspace; only a worktree *outside* the repo needs
-`bd -C <main-checkout>`. See the **`shibka-beads`** skill for the full repo
-conventions, the `shibka-`/`.N` ID structure, and the setup checks.
+Shibka's issues live in the **workspace-level** tracker at `~/workspace/.beads`,
+**not** in this repo. There is no `shibka/.beads/` any more — it was merged upward
+so that cross-repo work (the Cloudflare Workers migration spans `shibka`,
+`schedule` and `avegancafe_lb`) sits in one dependency graph.
+
+All 63 issues moved with their **IDs intact**, so `shibka-bjr.4` and every
+`shibka-` reference in git history still resolves. That tracker now holds two
+prefixes: `shibka-` for this repo's own work, `ws-` for cross-repo work.
+
+**`bd` does not walk up past the git root**, so a bare `bd list` from this repo
+fails with "no beads database found". `.claude/settings.json` sets `BEADS_DIR` to
+the workspace tracker, which fixes it for Claude sessions. In a plain shell, use:
+
+```bash
+bd -C ~/workspace list          # or: export BEADS_DIR=~/workspace/.beads
+```
+
+`~/workspace` is deliberately **not** a git repo, so that tracker is not
+version-controlled — it lives only on this machine.
 
 ## Golden rules (don't break these)
 
