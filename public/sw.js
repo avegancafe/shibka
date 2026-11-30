@@ -66,7 +66,7 @@ self.addEventListener("fetch", (e) => {
   // The API and health check are dynamic, auth-bearing, and must never be served
   // from cache (a stale /api/me would show the wrong login state). Let them go
   // straight to the network, untouched by the worker.
-  if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/healthz")) return;
 
   const isNav = req.mode === "navigate";
 

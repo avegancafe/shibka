@@ -1,20 +1,20 @@
-name: Deploy to Cloudflare
+name: Deploy
 
-# On every push to main: run the worker test suite (the CI gate), apply the
-# Neon migration, then deploy the Worker + static assets with Wrangler.
-# Cloudflare (already routing shibka.kyleholzinger.dev once the domain cutover
-# in DEPLOY.md is done) serves the result directly -- no SSH, no box.
+# shibka runs on a Cloudflare Worker (see wrangler.jsonc). On push to main:
+# test, apply the idempotent schema, then `wrangler deploy` — which also keeps
+# the shibka.kyleholzinger.dev custom domain attached.
 #
-# Required repo secrets (Settings -> Secrets and variables -> Actions):
-#   CLOUDFLARE_API_TOKEN  - scoped to this account with "Workers Scripts:Edit"
-#                           permission (dashboard -> My Profile -> API Tokens).
-#   CLOUDFLARE_ACCOUNT_ID - the Cloudflare account ID that owns the Worker.
-#   DATABASE_URL          - Neon pooled connection string, used by
-#                           `npm run migrate` right before the deploy step.
+# Migrations run HERE, not in the Worker: Workers have no startup hook. They go
+# over DATABASE_URL directly, NOT through Hyperdrive (which only exists inside a
+# Worker request).
 #
-# The old EC2_HOST / EC2_USER / EC2_SSH_KEY / EC2_PORT secrets are obsolete now
-# that Shibka runs on Cloudflare Workers instead of the EC2 box -- see the
-# decommission checklist in DEPLOY.md before deleting them.
+# Required repo secrets:
+#   DATABASE_URL          – Neon DIRECT connection string (no "-pooler" host).
+#                           Used only by the migrate step.
+#   CLOUDFLARE_API_TOKEN  – token with "Edit Cloudflare Workers" permissions.
+#   CLOUDFLARE_ACCOUNT_ID – the Cloudflare account that owns the Worker.
+#
+# SESSION_SECRET lives on the Worker itself (`wrangler secret put`), not here.
 
 on:
   push:
@@ -22,35 +22,45 @@ on:
   workflow_dispatch: # allow manual "Run workflow" from the Actions tab
 
 concurrency:
-  group: deploy-cloudflare
+  group: deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
+    name: Test, migrate, deploy to Workers
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Run tests
-        run: npm test
+      - run: npm test
 
-      - name: Apply database migration
+      # Before the deploy, so new code never runs against an old schema.
+      # schema.sql is all CREATE ... IF NOT EXISTS, so this is safe every time.
+      - name: Apply database schema
         run: npm run migrate
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       - name: Deploy
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Liveness via /healthz/db proves Worker -> Hyperdrive -> Neon end to end.
+      # One request per deploy; never poll this endpoint on a schedule.
+      - name: Smoke check
+        run: |
+          for i in 1 2 3 4 5 6; do
+            curl -fsS https://shibka.kyleholzinger.dev/healthz/db && exit 0
+            sleep 5
+          done
+          echo "shibka /healthz/db did not return 200 after deploy" >&2
+          exit 1

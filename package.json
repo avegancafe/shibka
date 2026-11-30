@@ -1,20 +1,20 @@
 {
   "name": "shibka",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
+  "description": "Shibka \u2014 a dog-breed merge puzzle. Static game + accounts/leaderboard API, deployed as a single Cloudflare Worker.",
   "scripts": {
-    "dev": "wrangler dev --persist-to \"${TMPDIR:-/tmp}/shibka-wrangler-state\"",
+    "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "migrate": "node db/migrate.js",
-    "test": "vitest run"
+    "migrate": "node server/migrate.js",
+    "test": "node --test server/*.test.js"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.1.0"
+    "hono": "^4.6.14",
+    "pg": "^8.13.1"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.19.1",
-    "pg": "^8.13.1",
-    "vitest": "^4.1.0",
-    "wrangler": "^4.116.0"
+    "wrangler": "^4.129.0"
   }
 }

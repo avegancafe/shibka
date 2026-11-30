@@ -1,30 +1,91 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "shibka",
-  "main": "worker/index.js",
-  "compatibility_date": "2026-06-01",
-  // node:crypto (scrypt, HMAC, timingSafeEqual) + node:buffer — the password and
-  // session formats are byte-compatible with the old Node server because of this.
-  "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
-  "workers_dev": true,
-  "assets": {
-    // The repo root *is* the static game. `.assetsignore` trims everything that
-    // isn't (worker/, db/, test/, tooling, docs); `_headers` is consumed by
-    // Wrangler at upload time rather than served.
-    "directory": ".",
-    "binding": "ASSETS",
-    "html_handling": "auto-trailing-slash",
-    "not_found_handling": "single-page-application",
-    // Only the API (plus the two .html paths the Worker un-redirects — see
-    // HTML_ALIASES in worker/index.js) reaches the Worker; every other path is
-    // served straight from the asset store, so the game keeps its old
-    // zero-backend behavior.
-    "run_worker_first": ["/api/*", "/healthz", "/index.html", "/leaderboard.html"]
-  },
-  // Custom domain: the Worker is the origin, and Cloudflare creates the DNS
-  // record and certificate. The kyleholzinger.dev zone already lives on
-  // Cloudflare; the old `shibka` A record (EC2) must be deleted first — see
-  // DEPLOY.md §3.
-  "routes": [{ "pattern": "shibka.kyleholzinger.dev", "custom_domain": true }]
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "shibka",
+	// Points at rate-limit.js, not worker.js: that file imports worker.js's
+	// `app` and re-exports it alongside the RateLimiter Durable Object class
+	// below, which is what lets workerd find both. See rate-limit.js's header
+	// for why the import runs in that direction and not the reverse.
+	"main": "server/rate-limit.js",
+	"compatibility_date": "2026-08-31",
+	// node:crypto (scrypt, timingSafeEqual, HMAC) and the `pg` driver both need this.
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	// The game shell lives in public/ and NOTHING else does. Pointing the assets
+	// directory at the repo root instead would publish whatever happens to sit
+	// there — .git and node_modules included — so the allowlist-by-layout is
+	// deliberate: a new top-level file is private unless someone puts it in public/.
+	// Relative paths inside index.html were unaffected by the move.
+	//
+	// Assets are matched BEFORE the Worker runs, so a request for /css/style.css
+	// never costs an invocation. Only /api/* and /healthz — which match no asset —
+	// fall through to the Hono app below.
+	//
+	// single-page-application: any unmatched path returns index.html, mirroring the
+	// Express `app.get("*")` fallback. Static response headers live in `_headers`
+	// (a Worker cannot add headers to an asset response).
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application"
+	},
+	// Custom domain: Cloudflare owns the DNS record for this hostname. Kept in
+	// config (not just the dashboard) so every CI deploy re-asserts it.
+	"routes": [
+		{ "pattern": "shibka.kyleholzinger.dev", "custom_domain": true }
+	],
+	"observability": {
+		"enabled": true
+	},
+	// Postgres, reached through Hyperdrive. This entry was written by
+	// `wrangler hyperdrive create` (which also reformatted this file).
+	//
+	// The config it points at was built from Neon's DIRECT connection string, not
+	// the pooled one: Hyperdrive IS the pooler, so aiming it at Neon's PgBouncer
+	// endpoint would stack two poolers. The connection string lives only in the
+	// Hyperdrive config on Cloudflare — never here, never in the Worker.
+	//
+	// localConnectionString is used ONLY by plain `wrangler dev`; it points at the
+	// docker-compose Postgres. `wrangler dev --remote` ignores it and uses the real
+	// Hyperdrive config instead.
+	//
+	// !! QUERY CACHING MUST STAY DISABLED ON THIS CONFIG !!
+	// Hyperdrive caches SQL responses by default, and this app reads its own
+	// writes immediately: POST /api/score then GET /api/me, PATCH /api/profile
+	// then a widget refresh. With caching on, /api/me served a stale user row for
+	// up to a minute -- a player submitted a score and watched their best stay
+	// unchanged. It was disabled with:
+	//     wrangler hyperdrive update <id> --caching-disabled
+	// That setting lives on Cloudflare, NOT in this file, so recreating the config
+	// silently reintroduces the bug. Verify with `wrangler hyperdrive list`.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "8578d4b6984b44a1895ba21cdb4665e4",
+			"localConnectionString": "postgres://shibka:shibka@localhost:5432/shibka"
+		}
+	],
+	// ws-502.5: per-IP throttling for /api/signup and /api/login, as a Durable
+	// Object (server/rate-limit.js) — NOT Cloudflare's Rate Limiting binding.
+	// The binding was considered and ruled out on three independent grounds:
+	//   1. `simple.period` must be exactly 10 or 60 seconds. The requirement is
+	//      15-minute windows; no limit/period pair reproduces "10 per 15min"
+	//      (e.g. 2/60s still allows 30 in 15 minutes).
+	//   2. `limit()` returns only `{ success: boolean }` — no reset timestamp,
+	//      so a correct `Retry-After` value is not derivable, and a correct
+	//      Retry-After is a named acceptance criterion here.
+	//   3. The binding's limit is scoped to a single Cloudflare location, not
+	//      globally consistent — disqualifying on its own for auth throttling.
+	// The DO's alarm (see rate-limit.js) is load-bearing, not gold-plating: DO
+	// storage has no TTL, so without it every distinct IP that ever hits the
+	// limiter leaves a record forever.
+	"durable_objects": {
+		"bindings": [
+			{ "name": "RATE_LIMITER", "class_name": "RateLimiter" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }
+	]
+	// Secret, never in this file:  wrangler secret put SESSION_SECRET
 }
