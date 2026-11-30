@@ -1,12 +1,20 @@
-name: Deploy to EC2
+name: Deploy
 
-# On every push to main, SSH into the EC2 box and run deploy/deploy.sh, which
-# pulls the new code, builds the image natively (arm64), runs the idempotent
-# Neon migration, and restarts the container. Caddy (already running on the box)
-# reverse-proxies shibka.kyleholzinger.dev -> the container over proxy_net.
+# shibka runs on a Cloudflare Worker (see wrangler.jsonc). On push to main:
+# test, apply the idempotent schema, then `wrangler deploy` — which also keeps
+# the shibka.kyleholzinger.dev custom domain attached.
 #
-# The deploy.sh health gate (GET /healthz) fails the job if the app or DB
-# didn't come up. One-time box setup + repo secrets are in DEPLOY.md.
+# Migrations run HERE, not in the Worker: Workers have no startup hook. They go
+# over DATABASE_URL directly, NOT through Hyperdrive (which only exists inside a
+# Worker request).
+#
+# Required repo secrets:
+#   DATABASE_URL          – Neon DIRECT connection string (no "-pooler" host).
+#                           Used only by the migrate step.
+#   CLOUDFLARE_API_TOKEN  – token with "Edit Cloudflare Workers" permissions.
+#   CLOUDFLARE_ACCOUNT_ID – the Cloudflare account that owns the Worker.
+#
+# SESSION_SECRET lives on the Worker itself (`wrangler secret put`), not here.
 
 on:
   push:
@@ -14,25 +22,45 @@ on:
   workflow_dispatch: # allow manual "Run workflow" from the Actions tab
 
 concurrency:
-  group: deploy-ec2
+  group: deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
+    name: Test, migrate, deploy to Workers
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy over SSH
-        # Pin to a tag for readability; pin to a full commit SHA for stricter
-        # supply-chain safety.
-        uses: appleboy/ssh-action@v1.2.0
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          port: ${{ secrets.EC2_PORT || 22 }}
-          command_timeout: 15m
-          script_stop: true
-          script: |
-            set -euo pipefail
-            cd ~/apps/shibka
-            ./deploy/deploy.sh
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      # Before the deploy, so new code never runs against an old schema.
+      # schema.sql is all CREATE ... IF NOT EXISTS, so this is safe every time.
+      - name: Apply database schema
+        run: npm run migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Deploy
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Liveness via /healthz/db proves Worker -> Hyperdrive -> Neon end to end.
+      # One request per deploy; never poll this endpoint on a schedule.
+      - name: Smoke check
+        run: |
+          for i in 1 2 3 4 5 6; do
+            curl -fsS https://shibka.kyleholzinger.dev/healthz/db && exit 0
+            sleep 5
+          done
+          echo "shibka /healthz/db did not return 200 after deploy" >&2
+          exit 1

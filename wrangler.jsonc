@@ -29,6 +29,11 @@
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application"
 	},
+	// Custom domain: Cloudflare owns the DNS record for this hostname. Kept in
+	// config (not just the dashboard) so every CI deploy re-asserts it.
+	"routes": [
+		{ "pattern": "shibka.kyleholzinger.dev", "custom_domain": true }
+	],
 	"observability": {
 		"enabled": true
 	},
