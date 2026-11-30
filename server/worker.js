@@ -401,7 +401,15 @@ app.route("/api", api);
 app.all("/api/*", (c) => c.json({ error: "Not found." }, 404));
 
 // ---- health ---------------------------------------------------------------
-app.get("/healthz", async (c) => {
+// Liveness only: never touches Postgres. Neon's free plan suspends compute after
+// ~5 idle minutes and bills the hours it's awake; a DB-backed health check polled
+// every 30s kept it awake 24/7 and exhausted the monthly quota (ws-6dn, ws-502.7).
+// Anything may poll this one freely.
+app.get("/healthz", (c) => c.json({ ok: true }));
+
+// Readiness: proves the Worker -> Hyperdrive -> Neon path. For deploy smoke tests
+// and humans only — do NOT point a monitor at it, or Neon never suspends.
+app.get("/healthz/db", async (c) => {
   try {
     await c.get("db").query("SELECT 1");
     return c.json({ ok: true });

@@ -116,3 +116,24 @@ test("display names reject control characters", () => {
   assert.notEqual(checkDisplayName(`bad${String.fromCharCode(0x1f)}name`), null);
   assert.notEqual(checkDisplayName(`bad${String.fromCharCode(0x7f)}name`), null);
 });
+
+// ws-502.7: /healthz must answer WITHOUT touching Postgres. Anything that polls
+// it (uptime monitors, crawlers, the old Docker/Caddy checks) would otherwise
+// keep Neon's compute awake around the clock and burn the free-plan quota.
+// The env below has no HYPERDRIVE binding at all, so any DB access would throw.
+import app from "./worker.js";
+
+const ctx = { waitUntil() {}, passThroughOnException() {} };
+
+test("/healthz is liveness-only and never opens a database connection", async () => {
+  const res = await app.request("/healthz", {}, {}, ctx);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+});
+
+test("/healthz/db reports 503 when the database is unreachable", async () => {
+  const env = { HYPERDRIVE: { connectionString: "postgres://x:x@127.0.0.1:1/x" } };
+  const res = await app.request("/healthz/db", {}, env, ctx);
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { ok: false });
+});

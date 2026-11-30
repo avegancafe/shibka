@@ -195,7 +195,7 @@ The installed app is meant to be a **live copy of the latest deploy**.
   when signed out — *not* 401, so anonymous loads don't log a console error),
   `PATCH /api/profile` (display name and/or password — password change requires
   the current one), `POST /api/score` (best = `GREATEST`), `GET /api/leaderboard`
-  (top-N + the caller's rank). `GET /healthz` checks DB connectivity.
+  (top-N + the caller's rank). `GET /healthz` is liveness-only (never touches the DB, so Neon can suspend); `GET /healthz/db` checks DB connectivity — never point a monitor at it.
 - **DB:** one `users` table (`schema.sql`); best score lives on the user row, the
   leaderboard is an `ORDER BY best_score DESC`. **`pg` returns `BIGINT` ids as
   strings** — the session `uid` is coerced to a number (gotcha we hit).
