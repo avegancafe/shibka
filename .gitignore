@@ -8,9 +8,7 @@
 node_modules/
 npm-debug.log*
 yarn-error.log*
-package-lock.json
-# ...but DO track the server lockfile — `npm ci` in CI/EC2 requires it.
-!server/package-lock.json
+# The root lockfile IS tracked: CI runs `npm ci`, which requires it.
 
 # Secrets — never commit real env files (templates like *.env.example are fine)
 .env
