@@ -2,11 +2,14 @@
 # set their own headers in server/worker.js — a _headers rule never applies to a
 # Worker-generated response.
 #
-# These mirror what the Express app used to set on every response. HSTS,
-# X-Frame-Options, X-Content-Type-Options and Referrer-Policy are deliberately
-# absent: Caddy used to add them at the edge, and Cloudflare does now.
+# CSP and Permissions-Policy mirror what the Express app used to set on every
+# response. HSTS used to come from Caddy at the edge; Cloudflare does NOT add it
+# (no zone HSTS setting is on), so it is set here and in worker.js — keep the two
+# values identical. includeSubDomains reaches only *.shibka.kyleholzinger.dev;
+# no `preload`, which would be a commitment for the whole kyleholzinger.dev apex.
 
 /*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'
   Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=(), usb=()
 
