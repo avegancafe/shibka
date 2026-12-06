@@ -162,10 +162,13 @@ async function readJson(c) {
 const app = new Hono();
 
 // Every response this Worker generates carries the same CSP and Permissions-
-// Policy the Express app set. Asset responses get theirs from `_headers`
-// instead — a Worker cannot attach headers to an asset response.
+// Policy the Express app set, plus the HSTS Caddy used to add at the edge
+// (Cloudflare does not add it). Asset responses get theirs from `_headers`
+// instead — a Worker cannot attach headers to an asset response — so keep the
+// values there in step with these.
 app.use("*", async (c, next) => {
   await next();
+  c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   c.header(
     "Content-Security-Policy",
     "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; " +
